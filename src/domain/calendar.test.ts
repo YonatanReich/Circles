@@ -7,12 +7,15 @@ import {
   cardMinutes,
   defaultStartMin,
   dropSpan,
+  endsAfterDeadline,
   formatDuration,
   formatMinute,
   isBlockDone,
   layoutLanes,
   occurrenceDayOf,
   rangeDays,
+  spanAt,
+  staleBlocks,
   trayTasks,
 } from './calendar'
 import { indexOccurrences, toRingTask, type RingTask } from './rings'
@@ -66,6 +69,18 @@ describe('time math', () => {
   it('cuts a block that runs past midnight at 24:00', () => {
     expect(blockSpan(block('x', at(15, 23), at(16, 1)))).toMatchObject({ startMin: 1380, endMin: 1440 })
     expect(blockSpan(block('x', at(15, 9), at(15, 10, 30)))).toMatchObject({ startMin: 540, endMin: 630 })
+  })
+
+  it('turns a span of minutes into instants, end after start', () => {
+    expect(spanAt(day(15), 540, 1440)).toEqual({ start: at(15, 9), end: day(16) })
+  })
+
+  it('lets a block ending at midnight meet an end-of-day deadline, and no later', () => {
+    const endOfDay = new Date(2026, 0, 15, 23, 59, 59, 999)
+    expect(endsAfterDeadline(day(16), endOfDay)).toBe(false)
+    expect(endsAfterDeadline(at(16, 0, 15), endOfDay)).toBe(true)
+    expect(endsAfterDeadline(at(15, 18), at(15, 18))).toBe(false)
+    expect(endsAfterDeadline(at(15, 18, 15), at(15, 18))).toBe(true)
   })
 
   it('formats clock times and durations', () => {
@@ -163,6 +178,16 @@ describe('placement', () => {
     ])
     expect(isBlockDone(gym, b, completed)).toBe(true)
     expect(isBlockDone(gym, block(gym.id, at(19, 7), at(19, 8)), completed)).toBe(false)
+  })
+
+  it('finds the blocks an edit has made invalid', () => {
+    const fri = block(gym.id, at(16, 7), at(16, 8))
+    const thu = block(gym.id, at(15, 7), at(15, 8)) // left over from before the rule changed
+    expect(staleBlocks(gym, [fri, thu])).toEqual([thu])
+    // A habit turned one-off keeps only its latest block.
+    const asOneOff = { ...gym, recurrence: null }
+    expect(staleBlocks(asOneOff, [fri, thu])).toEqual([thu])
+    expect(staleBlocks(oneOff, [block(oneOff.id, at(15, 9), at(15, 10))])).toEqual([])
   })
 
   it('remembers how long a task’s latest block was', () => {

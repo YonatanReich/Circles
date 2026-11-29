@@ -119,7 +119,8 @@
 .gutter {
   position: sticky;
   left: 0;
-  z-index: 5;
+  /* Above every block, preview and the now line once a week scrolls sideways. */
+  z-index: 6;
   height: calc(24 * var(--hour));
   background: var(--bg);
 }
@@ -192,7 +193,7 @@
 .nowLine::before {
   content: '';
   position: absolute;
-  left: -4px;
+  left: -1px;
   top: -4.5px;
   width: 8px;
   height: 8px;
@@ -213,7 +214,9 @@
   border-radius: var(--radius-sm);
   pointer-events: none;
   opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease), transform 70ms var(--ease-out);
+  /* Opacity only: it already steps in half hours, and a transform transition
+     would slide it in from wherever it was last, in some other column. */
+  transition: opacity var(--dur-fast) var(--ease);
 }
 
 .slotHint::after {
@@ -292,6 +295,8 @@
 }
 
 .blockCheck {
+  position: relative;
+  z-index: 3;
   margin-top: 1px;
 }
 
@@ -335,7 +340,7 @@
  * and a wrapped title broken letter by letter. The title goes to one line and
  * the checkbox steps out; the tray card and the hover title still have both.
  */
-@container (max-width: 96px) {
+@container (max-width: 76px) {
   /* Doubled up to outrank base.css's input[type='checkbox'] display. */
   .block .blockCheck {
     display: none;
@@ -425,7 +430,7 @@
 
 /* Just placed: it lands without sliding and its edge glows down once. */
 .settle {
-  transition: left var(--dur) var(--ease-out), width var(--dur) var(--ease-out);
+  transition: none;
   animation: settle 700ms var(--ease-out);
 }
 
@@ -459,6 +464,11 @@
   opacity: 0;
   transform: translateX(-50%);
   transition: opacity var(--dur-fast) var(--ease);
+}
+
+/* A short block keeps most of its height for moving, opening and ticking. */
+.short .handle {
+  height: 4px;
 }
 
 .handleTop {
@@ -541,6 +551,14 @@
   display: none;
 }
 
+/* Snapping is for a flicked finger. With a wheel it fights every small step
+   and drags the row back to where it was. */
+@media (pointer: fine) {
+  .cards {
+    scroll-snap-type: none;
+  }
+}
+
 @media (pointer: coarse) {
   .hintFine {
     display: none;
@@ -597,8 +615,10 @@
   -webkit-touch-callout: none;
   animation: cardIn var(--dur-slow) var(--ease-out) backwards;
   animation-delay: calc(var(--i, 0) * 28ms);
+  /* No opacity here: leaving the placeholder state must be instant, hidden by
+     the ghost landing exactly on top. Entering it fades, below. */
   transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur) var(--ease),
-    transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease), background var(--dur-fast) var(--ease);
+    transform var(--dur) var(--ease-out), background var(--dur-fast) var(--ease);
 }
 
 @keyframes cardIn {
@@ -646,6 +666,7 @@
   border-style: dashed;
   box-shadow: none;
   transform: none;
+  transition: opacity var(--dur) var(--ease), border-color var(--dur-fast) var(--ease);
 }
 
 /* Ticked: it fades, then folds shut so its neighbours slide over. */
@@ -803,11 +824,13 @@
   transition: transform var(--dur-slow) var(--ease-out);
 }
 
+/* Lands as the card it came from, pixel for pixel, so the swap is invisible. */
 .ghost[data-returning] .ghostCard {
   opacity: 1;
   transform: none;
   box-shadow: none;
   border-color: var(--line);
+  background: var(--surface-2);
 }
 
 /* --------------------------------------------------------- block editor --- */
@@ -858,6 +881,25 @@
 
   .whenDay {
     grid-column: 1 / -1;
+  }
+}
+
+/*
+ * A landscape phone is too short for the grid and the tray at once. The page
+ * scrolls instead, the grid keeps a usable height, and a swipe at the end of
+ * the grid carries on down to the cards.
+ */
+@media (max-height: 520px) {
+  .main {
+    overflow-y: auto;
+  }
+
+  .gridWrap {
+    flex: 1 0 240px;
+  }
+
+  .scroller {
+    overscroll-behavior-y: auto;
   }
 }
 

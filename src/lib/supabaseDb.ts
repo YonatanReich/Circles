@@ -150,8 +150,9 @@ export const supabaseDb: Db = {
       supabase.from('tags').select('*').order('name'),
       supabase.from('occurrences').select('task_id, occurrence_date, completed_at, failure_reason'),
       supabase.from('rounds').select('id, started_at, minutes, goal_id, tag_id, notes'),
-      // ponytail: every block ever, a few a day. Filter to `end_at >= today` if the board load gets slow.
-      supabase.from('blocks').select('id, task_id, start_at, end_at'),
+      // ponytail: every block ever, a few a day. Newest first, so if the API's
+      // row cap (1000 by default) is ever reached it is old history that drops.
+      supabase.from('blocks').select('id, task_id, start_at, end_at').order('start_at', { ascending: false }),
     ])
 
     return {
@@ -180,29 +181,28 @@ export const supabaseDb: Db = {
     }
   },
 
-  async createTask(input: TaskInput, id?: string) {
-    const row = unwrap<{ id: string }[]>(
+  async createTask(task: Task) {
+    unwrap(
       await supabase
         .from('tasks')
         .insert({
-          ...(id ? { id } : {}),
-          title: input.title,
-          description: input.description,
-          deadline: input.deadline,
-          importance: input.importance,
-          recurrence: input.recurrence,
+          id: task.id,
+          title: task.title,
+          description: task.description,
+          deadline: task.deadline,
+          importance: task.importance,
+          recurrence: task.recurrence,
         })
         .select('id'),
-    )[0]
-    await replaceGoalLinks(row.id, input.goalIds)
-    await replaceTagLinks(row.id, input.tagIds)
+    )
+    await replaceGoalLinks(task.id, task.goalIds)
+    await replaceTagLinks(task.id, task.tagIds)
 
-    const titles = input.subtaskTitles ?? []
-    if (titles.length > 0) {
+    if (task.subtasks.length > 0) {
       unwrap(
         await supabase
           .from('subtasks')
-          .insert(titles.map((title, position) => ({ task_id: row.id, title, position })))
+          .insert(task.subtasks.map((s) => ({ id: s.id, task_id: task.id, title: s.title, position: s.position })))
           .select('id'),
       )
     }

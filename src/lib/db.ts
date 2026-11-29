@@ -48,8 +48,13 @@ export interface Db {
   init(): Promise<void>
   load(): Promise<Board>
 
-  /** `id` lets the caller mint it, so a new task can be shown — and scheduled — before the insert returns. */
-  createTask(input: TaskInput, id?: string): Promise<void>
+  /**
+   * Takes the task whole, ids and all, as built by `taskFromInput`, so the
+   * optimistic cache, the browser store and Postgres hold the very same ids —
+   * a new task can be shown, scheduled and its subtasks ticked before the
+   * insert returns.
+   */
+  createTask(task: Task): Promise<void>
   updateTask(id: string, patch: Partial<TaskInput>): Promise<void>
   deleteTask(id: string): Promise<void>
   setTaskCompleted(id: string, completed: boolean): Promise<void>
@@ -80,6 +85,30 @@ export interface Db {
   /** Insert or overwrite by id — placing, moving and resizing a block are one call. */
   saveBlock(block: Block): Promise<void>
   deleteBlock(id: string): Promise<void>
+}
+
+/** A new task, ids minted here, before anything is stored. */
+export function taskFromInput(input: TaskInput, id: string = crypto.randomUUID()): Task {
+  return {
+    id,
+    title: input.title,
+    description: input.description,
+    deadline: input.deadline,
+    importance: input.importance,
+    completedAt: null,
+    recurrence: input.recurrence,
+    failureReason: null,
+    createdAt: new Date().toISOString(),
+    goalIds: input.goalIds,
+    tagIds: input.tagIds,
+    subtasks: (input.subtaskTitles ?? []).map((title, position) => ({
+      id: crypto.randomUUID(),
+      taskId: id,
+      title,
+      done: false,
+      position,
+    })),
+  }
 }
 
 /**

@@ -179,6 +179,14 @@ export function CardBody({ task, now, goals, tags, scheduled }: BodyProps) {
         <span className={cx('tnum', task.isOverdue && styles.overdue)}>
           {formatDeadline(task.effectiveDeadline, now)}
         </span>
+        {/* On the same line as the deadline, so scheduling a card — which
+            happens mid-drop — never makes it, or the tray, any taller. */}
+        {scheduled && (
+          <span className={cx(styles.cardScheduled, 'tnum')}>
+            <ClockGlyph />
+            {formatDeadline(parseISO(scheduled.start), now)}
+          </span>
+        )}
         {task.recurrence && (
           <span className={styles.cardRepeat}>
             <span className="dot" style={{ background: 'var(--gold)' }} />
@@ -197,12 +205,6 @@ export function CardBody({ task, now, goals, tags, scheduled }: BodyProps) {
               {l.name}
             </span>
           ))}
-        </span>
-      )}
-      {scheduled && (
-        <span className={cx(styles.cardScheduled, 'tnum')}>
-          <ClockGlyph />
-          {formatDeadline(parseISO(scheduled.start), now)}
         </span>
       )}
     </>

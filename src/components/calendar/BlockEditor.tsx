@@ -7,6 +7,7 @@ import {
   canPlaceOn,
   cardMinutes,
   defaultStartMin,
+  endsAfterDeadline,
   formatDuration,
   formatMinute,
 } from '../../domain/calendar'
@@ -59,9 +60,10 @@ export function BlockEditor({ task, block, day, now, blocks, onSave, onUnschedul
 
   const d = parseDayKey(date)
   const startMin = toMin(from)
-  // A time field cannot say 24:00; midnight as an end means the end of the day.
+  // A time field cannot say 24:00, and an end of 00:00 on the same day is
+  // never meant literally: midnight as an end is the end of the day.
   const rawEnd = toMin(to)
-  const endMin = rawEnd === 0 && startMin > 0 ? DAY_MIN : rawEnd
+  const endMin = rawEnd === 0 ? DAY_MIN : rawEnd
   const length = endMin - startMin
 
   const validDay = isValid(d)
@@ -74,7 +76,7 @@ export function BlockEditor({ task, block, day, now, blocks, onSave, onUnschedul
   const ordered = Number.isFinite(length) && length > 0
   const canSave = validDay && !past && !offDay && !clash && ordered
   const deadline = parseISO(task.deadline)
-  const afterDeadline = canSave && !task.recurrence && atMinute(d, endMin) > deadline
+  const afterDeadline = canSave && !task.recurrence && endsAfterDeadline(atMinute(d, endMin), deadline)
 
   // Moving the start carries the end with it, so the length is what stays put.
   const changeFrom = (v: string) => {
@@ -188,7 +190,7 @@ export function BlockEditor({ task, block, day, now, blocks, onSave, onUnschedul
             {past
               ? 'Pick today or a later day.'
               : offDay && task.recurrence
-                ? `This repeats ${describeRecurrence(task.recurrence).toLowerCase()} — pick one of those days.`
+                ? `Not a day this repeats — ${describeRecurrence(task.recurrence)}.`
                 : clash
                   ? 'It is already on the calendar that day.'
                   : !ordered

@@ -1,8 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { Block, Round } from '../domain/types'
+import type { Block, Round, Task } from '../domain/types'
 import type { Board, GoalInput, TagInput, TaskInput } from './db'
 import { db } from './db'
-import { taskFromInput } from './localDb'
 
 const BOARD_KEY = ['board'] as const
 
@@ -61,11 +60,11 @@ const mapTask = (board: Board, id: string, fn: (task: Board['tasks'][number]) =>
 
 // ---------------------------------------------------------------- tasks ---
 
-/** The id is minted by the caller, so the new task is in the cache before the insert returns. */
+/** Built by the caller with `taskFromInput`, so the new task is in the cache before the insert returns. */
 export function useCreateTask() {
-  return useBoardMutation<{ input: TaskInput; id: string }>(
-    ({ input, id }) => db.createTask(input, id),
-    (board, { input, id }) => ({ ...board, tasks: [...board.tasks, taskFromInput(input, id)] }),
+  return useBoardMutation<Task>(
+    (task) => db.createTask(task),
+    (board, task) => ({ ...board, tasks: [...board.tasks, task] }),
   )
 }
 
