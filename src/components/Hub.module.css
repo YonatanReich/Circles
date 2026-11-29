@@ -56,7 +56,8 @@
   justify-content: center;
   /* A narrow tablet takes two and one rather than squeezing three. */
   flex-wrap: wrap;
-  gap: clamp(56px, 7vw, 64px) clamp(40px, 6vw, 110px);
+  /* Columns never closer than the two orbit rings either side of a gap. */
+  gap: clamp(56px, 7vw, 64px) clamp(52px, 6vw, 110px);
   padding: var(--sp-6) var(--sp-4) var(--sp-7);
 }
 

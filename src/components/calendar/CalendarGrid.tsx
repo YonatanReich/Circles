@@ -246,7 +246,7 @@ function Column({
           className={cx(
             styles.block,
             styles.preview,
-            preview.endMin - preview.startMin <= 30 && styles.short,
+            preview.endMin - preview.startMin < 60 && styles.short,
             !preview.valid && styles.invalid,
           )}
           style={{ '--s': preview.startMin, '--e': preview.endMin, '--col': 0, '--cols': 1 } as CSSProperties}
@@ -301,7 +301,8 @@ function BlockView({
     <div
       className={cx(
         styles.block,
-        length <= 30 && styles.short,
+        // Under an hour there is no room for a second line.
+        length < 60 && styles.short,
         gb.done && styles.done,
         lifted && styles.lifted,
         resizing && styles.resizing,

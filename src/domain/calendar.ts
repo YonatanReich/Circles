@@ -1,4 +1,4 @@
-import { addDays, isSameDay, parseISO, set, startOfDay } from 'date-fns'
+import { addDays, addMinutes, isSameDay, parseISO, set, startOfDay } from 'date-fns'
 import { dayKey } from './deadlines'
 import { matchesRecurrence } from './recurrence'
 import type { RingTask } from './rings'
@@ -38,6 +38,25 @@ export function atMinute(day: Date, min: number): Date {
   if (min >= DAY_MIN) return startOfDay(addDays(day, 1))
   return set(startOfDay(day), { hours: Math.floor(min / 60), minutes: min % 60, seconds: 0, milliseconds: 0 })
 }
+
+/**
+ * The instants for a span of wall-clock minutes on `day`, end always after
+ * start. On the spring-forward night a start inside the skipped hour lands on
+ * the hour after it — possibly the end too — so the length is kept instead.
+ */
+export function spanAt(day: Date, startMin: number, endMin: number): { start: Date; end: Date } {
+  const start = atMinute(day, startMin)
+  const end = atMinute(day, endMin)
+  return { start, end: end > start ? end : addMinutes(start, endMin - startMin) }
+}
+
+/**
+ * Whether a block finishes after a deadline. Deadlines are often end of day
+ * (23:59:59.999), which a block ending at midnight meets, so the deadline is
+ * taken up to its whole minute.
+ */
+export const endsAfterDeadline = (end: Date, deadline: Date): boolean =>
+  end.getTime() > Math.ceil(deadline.getTime() / 60_000) * 60_000
 
 export interface Span {
   day: Date
@@ -175,11 +194,25 @@ export function isBlockDone(
  * remembers it takes 30 minutes; otherwise an hour.
  */
 export function cardMinutes(blocks: Block[], taskId: string): number {
-  let latest: Block | undefined
-  for (const b of blocks) if (b.taskId === taskId && (!latest || b.start > latest.start)) latest = b
+  const latest = latestBlock(blocks.filter((b) => b.taskId === taskId))
   if (!latest) return DEFAULT_BLOCK_MIN
   const { startMin, endMin } = blockSpan(latest)
   return endMin - startMin
+}
+
+/** By instant, not string: Supabase writes `+00:00` where the browser writes `Z`. */
+const latestBlock = (blocks: Block[]): Block | undefined =>
+  blocks.reduce<Block | undefined>((l, b) => (!l || Date.parse(b.start) > Date.parse(l.start) ? b : l), undefined)
+
+/**
+ * Blocks an edit to the task has left breaking the rules: for recurring work,
+ * those on days the rule no longer fires; for a one-off, all but its latest.
+ */
+export function staleBlocks(task: Task, blocks: Block[]): Block[] {
+  const own = blocks.filter((b) => b.taskId === task.id)
+  if (task.recurrence) return own.filter((b) => !canPlaceOn(task, parseISO(b.start)))
+  const keep = latestBlock(own)
+  return own.filter((b) => b !== keep)
 }
 
 /** Where the schedule form starts: the next quarter hour today, nine o'clock on any other day. */

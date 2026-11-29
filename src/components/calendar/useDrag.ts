@@ -54,8 +54,10 @@ interface Session {
   y: number
   rect: DOMRect
   dragging: boolean
-  /** Auto-scroll waits until the pointer has been well inside the grid once. */
+  /** A card's auto-scroll waits until the pointer has been well inside the grid once. */
   armed: boolean
+  /** The grid being listened to for scrolls, so the same one is let go. */
+  scroller: HTMLElement | null
   target: DragTarget | null
   timer: number
   raf: number
@@ -101,6 +103,20 @@ export function useDrag(options: Options) {
 
   useEffect(() => () => session.current?.finish(false), [])
 
+  /*
+   * Once a touch drag is live the finger must not also scroll. The listener is
+   * installed for the hook's whole life, not per drag: WebKit settles whether a
+   * touch sequence's moves can be cancelled at touchstart, and Chromium on its
+   * first move, so one added from pointerdown is already too late to block.
+   */
+  useEffect(() => {
+    const block = (ev: TouchEvent) => {
+      if (session.current?.dragging && ev.cancelable) ev.preventDefault()
+    }
+    addEventListener('touchmove', block, { passive: false })
+    return () => removeEventListener('touchmove', block)
+  }, [])
+
   const ghostRef = useCallback((el: HTMLElement | null) => {
     ghost.current = el
     if (el && session.current) el.style.transform = ghostTransform(session.current)
@@ -123,6 +139,7 @@ export function useDrag(options: Options) {
       rect: el.getBoundingClientRect(),
       dragging: false,
       armed: false,
+      scroller: null,
       target: null,
       timer: 0,
       raf: 0,
@@ -172,22 +189,26 @@ export function useDrag(options: Options) {
       const overX = s.x > left && s.x < v.right
       const overY = s.y > top && s.y < v.bottom
       // A card rises into the grid through its bottom edge; that pass must not
-      // scroll, so nothing does until the pointer has been well inside once.
-      if (overX && s.y > top + EDGE_PX && s.y < v.bottom - EDGE_PX) s.armed = true
-      if (!s.armed) return
+      // scroll, so nothing does until the pointer has been well inside once. A
+      // block or edge already sits in the grid, perhaps inside an edge band, so
+      // instead it scrolls toward an edge only once dragged toward it — a
+      // finger held still on a grip must never set the grid running.
+      const card = source.kind === 'card'
+      if (card && overX && s.y > top + EDGE_PX && s.y < v.bottom - EDGE_PX) s.armed = true
+      if (card && !s.armed) return
+      const toward = (travel: number) => card || travel > TOUCH_SLOP_PX
 
       let dx = 0
       let dy = 0
-      if (overX && s.y < top + EDGE_PX && s.y > top - 2 * EDGE_PX) dy = -ramp(top + EDGE_PX - s.y)
-      else if (overX && s.y > v.bottom - EDGE_PX && s.y < v.bottom + EDGE_PX / 2) dy = ramp(s.y - (v.bottom - EDGE_PX))
-      if (overY && s.x < left + EDGE_PX) dx = -ramp(left + EDGE_PX - s.x)
-      else if (overY && s.x > v.right - EDGE_PX) dx = ramp(s.x - (v.right - EDGE_PX))
-      if (!dx && !dy) return
-
-      const { scrollTop, scrollLeft } = scroller
-      scroller.scrollTop += dy
-      scroller.scrollLeft += dx
-      if (scroller.scrollTop !== scrollTop || scroller.scrollLeft !== scrollLeft) update()
+      if (overX && s.y < top + EDGE_PX && s.y > top - 2 * EDGE_PX && toward(s.y0 - s.y))
+        dy = -ramp(top + EDGE_PX - s.y)
+      else if (overX && s.y > v.bottom - EDGE_PX && s.y < v.bottom + EDGE_PX / 2 && toward(s.y - s.y0))
+        dy = ramp(s.y - (v.bottom - EDGE_PX))
+      if (overY && s.x < left + EDGE_PX && toward(s.x0 - s.x)) dx = -ramp(left + EDGE_PX - s.x)
+      else if (overY && s.x > v.right - EDGE_PX && toward(s.x - s.x0)) dx = ramp(s.x - (v.right - EDGE_PX))
+      // The scroll listener re-targets; this only moves the grid.
+      if (dy) scroller.scrollTop += dy
+      if (dx) scroller.scrollLeft += dx
     }
 
     const engage = () => {
@@ -203,6 +224,9 @@ export function useDrag(options: Options) {
         }
       }
       document.documentElement.dataset.drag = source.kind === 'resize' ? 'resize' : 'move'
+      // Any scroll — auto-scroll or a wheel mid-drag — moves the slot under a still pointer.
+      s.scroller = opts.current.scrollerRef.current
+      s.scroller?.addEventListener('scroll', update, { passive: true })
       setActive({ id: ++dragSeq, source, rect: s.rect })
       update()
       autoScroll()
@@ -247,8 +271,6 @@ export function useDrag(options: Options) {
         finish(false)
       }
     }
-    // Once a touch drag is live the finger must not also scroll the page.
-    const onTouchMove = (ev: TouchEvent) => s.dragging && ev.cancelable && ev.preventDefault()
     const onContextMenu = (ev: Event) => (s.touch || s.dragging) && ev.preventDefault()
     const onBlur = () => finish(false)
 
@@ -261,11 +283,11 @@ export function useDrag(options: Options) {
       removeEventListener('pointerup', onUp)
       removeEventListener('pointercancel', onCancel)
       removeEventListener('keydown', onKey)
-      removeEventListener('touchmove', onTouchMove)
       removeEventListener('contextmenu', onContextMenu)
       removeEventListener('blur', onBlur)
       if (!s.dragging) return
 
+      s.scroller?.removeEventListener('scroll', update)
       delete document.documentElement.dataset.drag
       swallowNextClick()
       const t = s.target
@@ -281,7 +303,6 @@ export function useDrag(options: Options) {
     addEventListener('pointerup', onUp)
     addEventListener('pointercancel', onCancel)
     addEventListener('keydown', onKey)
-    addEventListener('touchmove', onTouchMove, { passive: false })
     addEventListener('contextmenu', onContextMenu)
     addEventListener('blur', onBlur)
 

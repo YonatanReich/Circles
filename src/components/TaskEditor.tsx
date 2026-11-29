@@ -7,6 +7,7 @@ import {
   toDateTimeLocal,
   type QuickPick,
 } from '../domain/deadlines'
+import { staleBlocks } from '../domain/calendar'
 import { WEEKDAY_LABELS } from '../domain/recurrence'
 import { indexOccurrences, toRingTask, type RingTask } from '../domain/rings'
 import { outcomeOf } from '../domain/stats'
@@ -17,12 +18,14 @@ import {
   type Importance,
   type Recurrence,
   type Tag,
+  type Task,
 } from '../domain/types'
 import { cx } from '../lib/cx'
-import type { Board, TaskInput } from '../lib/db'
+import { taskFromInput, type Board, type TaskInput } from '../lib/db'
 import {
   useAddSubtask,
   useCreateTask,
+  useDeleteBlock,
   useDeleteSubtask,
   useDeleteTask,
   useSetOccurrenceReason,
@@ -99,10 +102,13 @@ export function TaskEditor({
   const [tagIds, setTagIds] = useState<string[]>(task?.tagIds ?? [])
 
   const [repeat, setRepeat] = useState<RepeatMode>(rec?.freq ?? 'none')
+  // A new rule starts on the day the form opened on — a slot clicked on
+  // Thursday offers Thursday — so the first occurrence is that day.
+  const ruleDay = startDeadline ?? now
   const [weekdays, setWeekdays] = useState<number[]>(
-    rec?.freq === 'weekly' ? rec.weekdays : [new Date(now).getDay()],
+    rec?.freq === 'weekly' ? rec.weekdays : [ruleDay.getDay()],
   )
-  const [monthDay, setMonthDay] = useState(rec?.freq === 'monthly' ? rec.day : now.getDate())
+  const [monthDay, setMonthDay] = useState(rec?.freq === 'monthly' ? rec.day : ruleDay.getDate())
   const [time, setTime] = useState(rec?.time ?? '23:59')
 
   const [pending, setPending] = useState<string[]>([])
@@ -463,8 +469,8 @@ interface ConnectedProps {
   board: Board
   now: Date
   onClose: () => void
-  /** Fired with the minted id the moment a new task is saved, before the insert returns. */
-  onCreated?: (id: string, input: TaskInput) => void
+  /** Fired with the new task the moment it is saved, before the insert returns. */
+  onCreated?: (task: Task) => void
   subtitle?: string
   initialDeadline?: Date
 }
@@ -478,6 +484,7 @@ export function ConnectedTaskEditor({ id, board, now, onClose, onCreated, subtit
   const createTask = useCreateTask()
   const updateTask = useUpdateTask()
   const deleteTask = useDeleteTask()
+  const deleteBlock = useDeleteBlock()
   const addSubtask = useAddSubtask()
   const toggleSubtask = useToggleSubtask()
   const deleteSubtask = useDeleteSubtask()
@@ -516,11 +523,15 @@ export function ConnectedTaskEditor({ id, board, now, onClose, onCreated, subtit
       onSave={(input) => {
         if (task) {
           updateTask.mutate({ id: task.id, patch: input })
+          // A new rule or first day can strand calendar blocks on days the
+          // task no longer happens; they go in the same breath. The shared
+          // mutation scope sends the deletes after the update.
+          if (raw) for (const b of staleBlocks({ ...raw, ...input }, board.blocks)) deleteBlock.mutate(b.id)
           return
         }
-        const newId = crypto.randomUUID()
-        createTask.mutate({ input, id: newId })
-        onCreated?.(newId, input)
+        const created = taskFromInput(input)
+        createTask.mutate(created)
+        onCreated?.(created)
       }}
       onDelete={task ? () => deleteTask.mutate(task.id) : null}
       onClose={onClose}

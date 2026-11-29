@@ -49,30 +49,6 @@ function mutate(fn: (board: Board) => void): Promise<void> {
 
 const uid = () => crypto.randomUUID()
 
-/** A new task as stored. Shared with the optimistic cache update so both agree on every default. */
-export function taskFromInput(input: TaskInput, id: string): Task {
-  return {
-    id,
-    title: input.title,
-    description: input.description,
-    deadline: input.deadline,
-    importance: input.importance,
-    completedAt: null,
-    recurrence: input.recurrence,
-    failureReason: null,
-    createdAt: new Date().toISOString(),
-    goalIds: input.goalIds,
-    tagIds: input.tagIds,
-    subtasks: (input.subtaskTitles ?? []).map((title, position) => ({
-      id: `${id}-s${position}`,
-      taskId: id,
-      title,
-      done: false,
-      position,
-    })),
-  }
-}
-
 function withTask(board: Board, id: string, fn: (task: Task) => void): void {
   const task = board.tasks.find((t) => t.id === id)
   if (task) fn(task)
@@ -85,9 +61,9 @@ export const localDb: Db = {
 
   load: () => Promise.resolve(read()),
 
-  createTask: (input: TaskInput, id = uid()) =>
+  createTask: (task: Task) =>
     mutate((board) => {
-      board.tasks.push(taskFromInput(input, id))
+      board.tasks.push(task)
     }),
 
   updateTask: (id: string, patch: Partial<TaskInput>) =>

@@ -6,16 +6,17 @@ import {
   DAY_MIN,
   RANGES,
   TRAY_MODES,
-  atMinute,
   blockFor,
   blockSpan,
   canPlaceOn,
   cardMinutes,
   dropSpan,
+  endsAfterDeadline,
   formatMinute,
   isBlockDone,
   occurrenceDayOf,
   rangeDays,
+  spanAt,
   trayTasks,
   type CalendarRange,
   type TrayMode,
@@ -24,8 +25,7 @@ import { dayKey, parseDayKey } from '../../domain/deadlines'
 import { indexOccurrences, toRingTask, type RingTask } from '../../domain/rings'
 import type { Block, Task } from '../../domain/types'
 import { cx } from '../../lib/cx'
-import type { Board, TaskInput } from '../../lib/db'
-import { taskFromInput } from '../../lib/localDb'
+import type { Board } from '../../lib/db'
 import { useBoard, useDeleteBlock, useSaveBlock, useSetTasksDone } from '../../lib/queries'
 import { useNow } from '../../lib/useNow'
 import type { Pomodoro } from '../../lib/usePomodoro'
@@ -47,7 +47,8 @@ interface Props {
 const EMPTY_BOARD: Board = { tasks: [], goals: [], tags: [], occurrences: [], rounds: [], blocks: [] }
 
 type Editing = { id: string; slot?: { day: Date; startMin: number } }
-type Scheduling = { taskId: string; blockId: string | null; day: Date }
+/** The block is held as it was when the dialog opened, so nothing in it shifts while it closes. */
+type Scheduling = { taskId: string; block: Block | null; day: Date }
 
 /**
  * Plan the day by hand: the agenda on top, the work to fit into it underneath.
@@ -119,7 +120,7 @@ export function CalendarApp({ email, timer, onHome, onTimer }: Props) {
         startMin: span.startMin,
         endMin: span.endMin,
         done,
-        late: !task.recurrence && !done && parseISO(block.end) > parseISO(task.deadline),
+        late: !task.recurrence && !done && endsAfterDeadline(parseISO(block.end), parseISO(task.deadline)),
       })
     }
     return out
@@ -135,12 +136,10 @@ export function CalendarApp({ email, timer, onHome, onTimer }: Props) {
     saveBlock.mutate(block, { onSettled: () => setPending((p) => (p === block ? null : p)) })
   }
 
-  const blockAt = (taskId: string, id: string, day: Date, startMin: number, endMin: number): Block => ({
-    id,
-    taskId,
-    start: atMinute(day, startMin).toISOString(),
-    end: atMinute(day, endMin).toISOString(),
-  })
+  const blockAt = (taskId: string, id: string, day: Date, startMin: number, endMin: number): Block => {
+    const { start, end } = spanAt(day, startMin, endMin)
+    return { id, taskId, start: start.toISOString(), end: end.toISOString() }
+  }
 
   const drag = useDrag({
     scrollerRef,
@@ -199,20 +198,20 @@ export function CalendarApp({ email, timer, onHome, onTimer }: Props) {
     setTasksDone.mutate({ items: [{ taskId: task.id, occurrenceDay }], done })
 
   /** A task created here is put where it can be seen: the tray tab that holds it, scrolled to. */
-  const reveal = (id: string, input: TaskInput) => {
-    setTrayMode(input.recurrence ? 'recurring' : parseISO(input.deadline) < now ? 'overdue' : 'deadline')
-    setFresh(id)
+  const reveal = (task: Task) => {
+    setTrayMode(task.recurrence ? 'recurring' : parseISO(task.deadline) < now ? 'overdue' : 'deadline')
+    setFresh(task.id)
   }
 
-  const onCreated = (id: string, input: TaskInput) => {
+  const onCreated = (task: Task) => {
     const slot = editing?.slot
-    if (slot && canPlaceOn(taskFromInput(input, id), slot.day)) {
-      place(blockAt(id, crypto.randomUUID(), slot.day, slot.startMin, Math.min(slot.startMin + 60, DAY_MIN)))
-    } else reveal(id, input)
+    if (slot && canPlaceOn(task, slot.day)) {
+      place(blockAt(task.id, crypto.randomUUID(), slot.day, slot.startMin, Math.min(slot.startMin + 60, DAY_MIN)))
+    } else reveal(task)
   }
 
   const schedTask = scheduling ? taskById.get(scheduling.taskId) : undefined
-  const schedBlock = scheduling?.blockId ? (blocks.find((b) => b.id === scheduling.blockId) ?? null) : null
+  const schedBlock = scheduling?.block ?? null
   const ghostTask =
     drag.active?.source.kind === 'card' ? resolved.find((t) => t.id === drag.active!.source.task.id) : undefined
 
@@ -258,7 +257,7 @@ export function CalendarApp({ email, timer, onHome, onTimer }: Props) {
                 scrollerRef={scrollerRef}
                 colsRef={colsRef}
                 onBlockDown={onBlockDown}
-                onOpen={(gb) => setScheduling({ taskId: gb.task.id, blockId: gb.block.id, day: blockSpan(gb.block).day })}
+                onOpen={(gb) => setScheduling({ taskId: gb.task.id, block: gb.block, day: blockSpan(gb.block).day })}
                 onToggle={(gb, done) => setDone(gb.task, occurrenceDayOf(gb.task, gb.block), done)}
                 onSlot={(day, startMin) => setEditing({ id: 'new', slot: { day, startMin } })}
               />
@@ -280,7 +279,7 @@ export function CalendarApp({ email, timer, onHome, onTimer }: Props) {
                 const block = scheduledOf(t)
                 setScheduling({
                   taskId: t.id,
-                  blockId: block?.id ?? null,
+                  block: block ?? null,
                   day: block ? blockSpan(block).day : t.occurrenceDay ? parseDayKey(t.occurrenceDay) : now,
                 })
               }}
@@ -298,7 +297,8 @@ export function CalendarApp({ email, timer, onHome, onTimer }: Props) {
             <div
               className={cx(styles.card, styles.ghostCard)}
               data-importance={ghostTask.importance}
-              style={{ width: drag.active.rect.width } as CSSProperties}
+              // The tray stretches every card to the row's tallest; the ghost matches its source exactly.
+              style={{ width: drag.active.rect.width, height: drag.active.rect.height } as CSSProperties}
             >
               <input type="checkbox" tabIndex={-1} data-recurring={ghostTask.isRecurring || undefined} readOnly />
               <span className={styles.cardMain}>
@@ -311,7 +311,7 @@ export function CalendarApp({ email, timer, onHome, onTimer }: Props) {
 
       {scheduling && schedTask && (
         <BlockEditor
-          key={`${scheduling.taskId}:${scheduling.blockId}`}
+          key={`${scheduling.taskId}:${scheduling.block?.id}`}
           task={schedTask}
           block={schedBlock}
           day={scheduling.day}
@@ -321,7 +321,15 @@ export function CalendarApp({ email, timer, onHome, onTimer }: Props) {
             const id = schedBlock?.id ?? blockFor(blocks, schedTask, day)?.id ?? crypto.randomUUID()
             place(blockAt(schedTask.id, id, day, startMin, endMin))
           }}
-          onUnschedule={schedBlock ? () => deleteBlock.mutate(schedBlock.id) : null}
+          onUnschedule={
+            schedBlock
+              ? () => {
+                  // A drop still being saved would otherwise keep drawing it.
+                  setPending((p) => (p?.id === schedBlock.id ? null : p))
+                  deleteBlock.mutate(schedBlock.id)
+                }
+              : null
+          }
           onEditTask={() => setEditing({ id: schedTask.id })}
           onClose={() => setScheduling(null)}
         />
